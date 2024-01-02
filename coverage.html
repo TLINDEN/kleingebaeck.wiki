@@ -1,0 +1,1711 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>kleingebaeck: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">kleingebaeck/ad.go (90.6%)</option>
+				
+				<option value="file1">kleingebaeck/config.go (72.7%)</option>
+				
+				<option value="file2">kleingebaeck/fetch.go (78.6%)</option>
+				
+				<option value="file3">kleingebaeck/http.go (94.9%)</option>
+				
+				<option value="file4">kleingebaeck/image.go (78.3%)</option>
+				
+				<option value="file5">kleingebaeck/main.go (71.4%)</option>
+				
+				<option value="file6">kleingebaeck/scrape.go (83.9%)</option>
+				
+				<option value="file7">kleingebaeck/store.go (69.0%)</option>
+				
+				<option value="file8">kleingebaeck/util.go (36.4%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">/*
+Copyright © 2023-2025 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bufio"
+        "log/slog"
+        "strings"
+        "time"
+)
+
+type Index struct {
+        Links []string `goquery:".text-module-begin a,[href]"`
+}
+
+type Ad struct {
+        Title        string `goquery:"h1"`
+        Slug         string
+        ID           string
+        Details      string            `goquery:".addetailslist--detail,text"`
+        Attributes   map[string]string // processed afterwards
+        Condition    string            // post processed from details for backward compatibility
+        Type         string            // post processed from details for backward compatibility
+        Color        string            // post processed from details for backward compatibility
+        Material     string            // post processed from details for backward compatibility
+        Category     string
+        CategoryTree []string `goquery:".breadcrump-link,text"`
+        Price        string   `goquery:"h2#viewad-price"`
+        Created      string   `goquery:"#viewad-extra-info,text"`
+        Text         string   `goquery:"p#viewad-description-text,html"`
+        Images       []string `goquery:".galleryimage-element img,[src]"`
+        Shipping     string   `goquery:".boxedarticle--details--shipping,text"` // not always filled
+        Expire       string
+
+        // runtime computed
+        Year, Day, Month string
+}
+
+// Used by slog to pretty print an ad
+func (ad *Ad) LogValue() slog.Value <span class="cov8" title="1">{
+        return slog.GroupValue(
+                slog.String("title", ad.Title),
+                slog.String("price", ad.Price),
+                slog.String("id", ad.ID),
+                slog.Int("imagecount", len(ad.Images)),
+                slog.Int("bodysize", len(ad.Text)),
+                slog.String("categorytree", strings.Join(ad.CategoryTree, "+")),
+                slog.String("created", ad.Created),
+                slog.String("expire", ad.Expire),
+                slog.String("shipping", ad.Shipping),
+                slog.String("details", ad.Details),
+        )
+}</span>
+
+// check for  completeness.  I  erected these  fields to  be mandatory
+// (though I really don't know if  they really are). I consider images
+// and meta  optional. So,  if either  of the  checked fields  here is
+// empty we  return an  error.  All the  checked fields  are extracted
+// using goquery. However,  I think price is optional  since there are
+// ads for gifts as well.
+//
+// Note: we return true for "ad is incomplete" and false for "ad is complete"!
+func (ad *Ad) Incomplete() bool <span class="cov8" title="1">{
+        if ad.Category == "" || ad.Created == "" || ad.Text == "" </span><span class="cov8" title="1">{
+                return true
+        }</span>
+
+        <span class="cov8" title="1">return false</span>
+}
+
+func (ad *Ad) CalculateExpire() <span class="cov8" title="1">{
+        if ad.Created != "" </span><span class="cov8" title="1">{
+                ts, err := time.Parse("02.01.2006", ad.Created)
+                if err == nil </span><span class="cov0" title="0">{
+                        ad.Expire = ts.AddDate(0, 0, ExpireDays).Format("02.01.2006")
+                }</span>
+        }
+}
+
+/*
+Decode attributes like color or condition. See
+https://github.com/TLINDEN/kleingebaeck/issues/117
+for more details. In short: the HTML delivered by
+kleinanzeigen.de has no css attribute for the keys
+so we cannot extract key=&gt;value mappings of the
+ad details but have to parse them manually.
+
+The ad.Details member contains this after goq run:
+
+Art
+
+        Weitere Kinderzimmermöbel
+
+        Farbe
+        Holz
+
+        Zustand
+        In Ordnung
+
+We parse this into ad.Attributes and fill in some
+static members for backward compatibility reasons.
+*/
+func (ad *Ad) DecodeAttributes() <span class="cov8" title="1">{
+        rd := strings.NewReader(ad.Details)
+        scanner := bufio.NewScanner(rd)
+
+        isattr := true
+        attr := ""
+        attrmap := map[string]string{}
+
+        for scanner.Scan() </span><span class="cov8" title="1">{
+                line := strings.TrimSpace(scanner.Text())
+
+                if line == "" </span><span class="cov0" title="0">{
+                        continue</span>
+                }
+
+                <span class="cov8" title="1">if isattr </span><span class="cov8" title="1">{
+                        attr = line
+                }</span> else<span class="cov8" title="1"> {
+                        attrmap[attr] = line
+                }</span>
+
+                <span class="cov8" title="1">isattr = !isattr</span>
+        }
+
+        <span class="cov8" title="1">ad.Attributes = attrmap
+
+        if Exists(ad.Attributes, "Zustand") </span><span class="cov8" title="1">{
+                ad.Condition = ad.Attributes["Zustand"]
+        }</span>
+
+        <span class="cov8" title="1">if Exists(ad.Attributes, "Farbe") </span><span class="cov8" title="1">{
+                ad.Color = ad.Attributes["Farbe"]
+        }</span>
+
+        <span class="cov8" title="1">if Exists(ad.Attributes, "Art") </span><span class="cov8" title="1">{
+                ad.Type = ad.Attributes["Art"]
+        }</span>
+
+        <span class="cov8" title="1">if Exists(ad.Attributes, "Material") </span><span class="cov0" title="0">{
+                ad.Material = ad.Attributes["Material"]
+        }</span>
+
+        <span class="cov8" title="1">slog.Debug("parsed attributes", "attributes", ad.Attributes)
+
+        ad.Shipping = strings.Replace(ad.Shipping, "+ Versand ab ", "", 1)</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">/*
+Copyright © 2023-2025 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+package main
+
+import (
+        "fmt"
+        "io"
+        "os"
+        "path/filepath"
+        "runtime"
+        "strings"
+
+        "github.com/knadh/koanf/parsers/toml"
+        "github.com/knadh/koanf/providers/confmap"
+        "github.com/knadh/koanf/providers/env"
+        "github.com/knadh/koanf/providers/file"
+        "github.com/knadh/koanf/providers/posflag"
+        "github.com/knadh/koanf/v2"
+        flag "github.com/spf13/pflag"
+)
+
+const (
+        VERSION    string = "0.3.23"
+        Baseuri    string = "https://www.kleinanzeigen.de"
+        Listuri    string = "/s-bestandsliste.html"
+        Defaultdir string = "."
+
+        /*
+                   Also possible: loop through .Attributes:
+
+                DefaultTemplate string = "Title: {{.Title}}\nPrice: {{.Price}}\nId: {{.ID}}\n" +
+                        "Category: {{.Category}}\n{{ range $key,$val := .Attributes }}{{ $key }}: {{ $val }}\n{{ end }}" +
+                        "Created: {{.Created}}\nExpire: {{.Expire}}\n\n{{.Text}}\n"
+
+        */
+        DefaultTemplate string = "Title: {{.Title}}\nPrice: {{.Price}}\nShipping: {{.Shipping}}\nId: {{.ID}}\n" +
+                "Category: {{.Category}}\nCondition: {{.Condition}}\nType: {{.Type}}\nColor: {{.Color}}\n" +
+                "Created: {{.Created}}\nExpire: {{.Expire}}\n\n{{.Text}}\n"
+
+        DefaultTemplateWin string = "Title: {{.Title}}\r\nPrice: {{.Price}}\r\nShipping: {{.Shipping}}\r\nId: {{.ID}}\r\n" +
+                "Category: {{.Category}}\r\nCondition: {{.Condition}}\r\nType: {{.Type}}\r\nColor: {{.Color}}\r\n" +
+                "Created: {{.Created}}\r\nExpires: {{.Expire}}\r\n\r\n{{.Text}}\r\n"
+
+        DefaultUserAgent string = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+
+        DefaultAdNameTemplate string = "{{.Slug}}"
+
+        DefaultOutdirTemplate string = "."
+
+        // for image download throttling
+        MinThrottle int = 2
+        MaxThrottle int = 20
+
+        // we extract the slug from the uri
+        SlugURIPartNum int = 6
+
+        // We have  to calculate the ad expiry because  the real value can
+        // only be seen by logged in users. The initial ad lifetime is 120
+        // days. It can be extended by the user 8 days before expire by 60
+        // days. But this is unknown to us, so we'll stick with our 120
+        // days. They may be wrong for older ads. Don't rely on it!
+        ExpireDays int = 120
+
+        WIN string = "windows"
+)
+
+var DirsVisited map[string]int
+
+const Usage string = `This is kleingebaeck, the kleinanzeigen.de backup tool.
+
+Usage: kleingebaeck [-dvVhmoclu] [&lt;ad-listing-url&gt;,...]
+
+Options:
+-u --user    &lt;uid&gt;      Backup ads from user with uid &lt;uid&gt;.
+-d --debug              Enable debug output.
+-v --verbose            Enable verbose output.
+-o --outdir  &lt;dir&gt;      Set output dir (default: current directory)
+-l --limit   &lt;num&gt;      Limit the ads to download to &lt;num&gt;, default: load all.
+-c --config  &lt;file&gt;     Use config file &lt;file&gt; (default: ~/.kleingebaeck).
+   --ignoreerrors       Ignore HTTP errors, may lead to incomplete ad backup.
+-f --force              Overwrite images and ads even if the already exist.
+-m --manual             Show manual.
+-h --help               Show usage.
+-V --version            Show program version.
+
+If one  or more ad listing url's  are specified, only  backup those,
+otherwise backup all ads of the given user.`
+
+type Config struct {
+        Verbose          bool   `koanf:"verbose"` // loglevel=info
+        Debug            bool   `koanf:"debug"`   // loglevel=debug
+        Showversion      bool   `koanf:"version"` // -v
+        Showhelp         bool   `koanf:"help"`    // -h
+        Showmanual       bool   `koanf:"manual"`  // -m
+        User             int    `koanf:"user"`
+        Outdir           string `koanf:"outdir"`
+        Template         string `koanf:"template"`
+        Adnametemplate   string `koanf:"adnametemplate"`
+        Loglevel         string `koanf:"loglevel"`
+        Limit            int    `koanf:"limit"`
+        IgnoreErrors     bool   `koanf:"ignoreerrors"`
+        ForceDownload    bool   `koanf:"force"`
+        UserAgent        string `koanf:"useragent"` // conf only
+        Adlinks          []string
+        StatsCountAds    int
+        StatsCountImages int
+}
+
+func (c *Config) IncrAds() <span class="cov8" title="1">{
+        c.StatsCountAds++
+}</span>
+
+func (c *Config) IncrImgs(num int) <span class="cov8" title="1">{
+        c.StatsCountImages += num
+}</span>
+
+// load commandline flags and config file
+func InitConfig(output io.Writer) (*Config, error) <span class="cov8" title="1">{
+        var kloader = koanf.New(".")
+
+        // determine template based on os
+        template := DefaultTemplate
+        if runtime.GOOS == WIN </span><span class="cov0" title="0">{
+                template = DefaultTemplateWin
+        }</span>
+
+        // Load default values using the confmap provider.
+        <span class="cov8" title="1">if err := kloader.Load(confmap.Provider(map[string]interface{}{
+                "template":       template,
+                "outdir":         DefaultOutdirTemplate,
+                "loglevel":       "notice",
+                "userid":         0,
+                "adnametemplate": DefaultAdNameTemplate,
+                "useragent":      DefaultUserAgent,
+        }, "."), nil); err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to load default values into koanf: %w", err)
+        }</span>
+
+        // setup custom usage
+        <span class="cov8" title="1">flagset := flag.NewFlagSet("config", flag.ContinueOnError)
+        flagset.Usage = func() </span><span class="cov0" title="0">{
+                _, err := fmt.Fprintln(output, Usage)
+                if err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+
+                <span class="cov0" title="0">os.Exit(0)</span>
+        }
+
+        // parse commandline flags
+        <span class="cov8" title="1">flagset.StringP("config", "c", "", "config file")
+        flagset.StringP("outdir", "o", "", "directory where to store ads")
+        flagset.IntP("user", "u", 0, "user id")
+        flagset.IntP("limit", "l", 0, "limit ads to be downloaded (default 0, unlimited)")
+        flagset.BoolP("verbose", "v", false, "be verbose")
+        flagset.BoolP("debug", "d", false, "enable debug log")
+        flagset.BoolP("version", "V", false, "show program version")
+        flagset.BoolP("help", "h", false, "show usage")
+        flagset.BoolP("manual", "m", false, "show manual")
+        flagset.BoolP("force", "f", false, "force")
+        flagset.BoolP("ignoreerrors", "", false, "ignore image download HTTP errors")
+
+        if err := flagset.Parse(os.Args[1:]); err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("failed to parse program arguments: %w", err)
+        }</span>
+
+        // generate a  list of config files to try  to load, including the
+        // one provided via -c, if any
+        <span class="cov8" title="1">var configfiles []string
+
+        configfile, _ := flagset.GetString("config")
+        home, _ := os.UserHomeDir()
+
+        if configfile != "" </span><span class="cov8" title="1">{
+                configfiles = []string{configfile}
+        }</span> else<span class="cov0" title="0"> {
+                configfiles = []string{
+                        "/etc/kleingebaeck.conf", "/usr/local/etc/kleingebaeck.conf", // unix variants
+                        filepath.Join(home, ".config", "kleingebaeck", "config"),
+                        filepath.Join(home, ".kleingebaeck"),
+                        "kleingebaeck.conf",
+                }
+        }</span>
+
+        // Load the config file[s]
+        <span class="cov8" title="1">for _, cfgfile := range configfiles </span><span class="cov8" title="1">{
+                path, err := os.Stat(cfgfile)
+
+                if err != nil </span><span class="cov0" title="0">{
+                        // ignore non-existent files, but bail out on any other errors
+                        if !os.IsNotExist(err) </span><span class="cov0" title="0">{
+                                return nil, fmt.Errorf("failed to stat config file: %w", err)
+                        }</span>
+
+                        <span class="cov0" title="0">continue</span>
+                }
+
+                <span class="cov8" title="1">if !path.IsDir() </span><span class="cov8" title="1">{
+                        if err := kloader.Load(file.Provider(cfgfile), toml.Parser()); err != nil </span><span class="cov8" title="1">{
+                                return nil, fmt.Errorf("error loading config file: %w", err)
+                        }</span>
+                }
+        }
+
+        // env overrides config file
+        <span class="cov8" title="1">if err := kloader.Load(env.Provider("KLEINGEBAECK_", ".", func(s string) string </span><span class="cov0" title="0">{
+                return strings.ReplaceAll(strings.ToLower(
+                        strings.TrimPrefix(s, "KLEINGEBAECK_")), "_", ".")
+        }</span>), nil); err != nil <span class="cov0" title="0">{
+                return nil, fmt.Errorf("error loading environment: %w", err)
+        }</span>
+
+        // command line overrides env
+        <span class="cov8" title="1">if err := kloader.Load(posflag.Provider(flagset, ".", kloader), nil); err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("error loading flags: %w", err)
+        }</span>
+
+        // fetch values
+        <span class="cov8" title="1">conf := &amp;Config{}
+        if err := kloader.Unmarshal("", &amp;conf); err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("error unmarshalling: %w", err)
+        }</span>
+
+        // adjust loglevel
+        <span class="cov8" title="1">switch conf.Loglevel </span>{
+        case "verbose":<span class="cov8" title="1">
+                conf.Verbose = true</span>
+        case "debug":<span class="cov0" title="0">
+                conf.Debug = true</span>
+        }
+
+        // are there any args left on commandline? if so threat them as adlinks
+        <span class="cov8" title="1">conf.Adlinks = flagset.Args()
+
+        return conf, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">/*
+Copyright © 2023-2024 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "errors"
+        "fmt"
+        "io"
+        "log/slog"
+        "net/http"
+        "net/http/cookiejar"
+        "net/url"
+)
+
+// convenient wrapper to fetch some web content
+type Fetcher struct {
+        Config  *Config
+        Client  *http.Client
+        Cookies []*http.Cookie
+}
+
+func NewFetcher(conf *Config) (*Fetcher, error) <span class="cov8" title="1">{
+        jar, err := cookiejar.New(nil)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to create a cookie jar obj: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return &amp;Fetcher{
+                        Client: &amp;http.Client{
+                                Transport: &amp;loggingTransport{}, // implemented in http.go
+                                Jar:       jar,
+                        },
+                        Config:  conf,
+                        Cookies: []*http.Cookie{},
+                },
+                nil</span>
+}
+
+func (f *Fetcher) Get(uri string) (io.ReadCloser, error) <span class="cov8" title="1">{
+        req, err := http.NewRequest(http.MethodGet, uri, http.NoBody)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to create a new HTTP request obj: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">req.Header.Set("User-Agent", f.Config.UserAgent)
+
+        if len(f.Cookies) &gt; 0 </span><span class="cov8" title="1">{
+                uriobj, _ := url.Parse(Baseuri)
+
+                slog.Debug("have cookies, sending them",
+                        "sample-cookie-name", f.Cookies[0].Name,
+                        "sample-cookie-expire", f.Cookies[0].Expires,
+                )
+
+                f.Client.Jar.SetCookies(uriobj, f.Cookies)
+        }</span>
+
+        <span class="cov8" title="1">res, err := f.Client.Do(req)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("failed to initiate HTTP request to %s: %w", uri, err)
+        }</span>
+
+        <span class="cov8" title="1">if res.StatusCode != http.StatusOK </span><span class="cov8" title="1">{
+                return nil, errors.New("could not get page via HTTP")
+        }</span>
+
+        <span class="cov8" title="1">slog.Debug("got cookies?", "cookies", res.Cookies())
+        f.Cookies = res.Cookies()
+
+        return res.Body, nil</span>
+}
+
+// fetch an image
+func (f *Fetcher) Getimage(uri string) (io.ReadCloser, error) <span class="cov8" title="1">{
+        slog.Debug("fetching ad image", "uri", uri)
+
+        body, err := f.Get(uri)
+        if err != nil </span><span class="cov0" title="0">{
+                if f.Config.IgnoreErrors </span><span class="cov0" title="0">{
+                        slog.Info("Failed to download image, error ignored", "error", err.Error())
+
+                        return nil, nil
+                }</span>
+
+                <span class="cov0" title="0">return nil, err</span>
+        }
+
+        <span class="cov8" title="1">return body, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">/*
+Copyright © 2023-2024 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bytes"
+        "fmt"
+        "io"
+        "log/slog"
+        "math"
+        "math/rand"
+        "net/http"
+        "time"
+)
+
+// I add an artificial "ID" to each HTTP request and the corresponding
+// respose for  debugging purposes  so that  the pair  of them  can be
+// easier associated in debug output
+var letters = []rune("ABCDEF0123456789")
+
+const IDLEN int = 8
+
+// retry after HTTP 50x errors or err!=nil
+const RetryCount = 3
+
+func getid() string <span class="cov8" title="1">{
+        b := make([]rune, IDLEN)
+        for i := range b </span><span class="cov8" title="1">{
+                b[i] = letters[rand.Intn(len(letters))]
+        }</span>
+
+        <span class="cov8" title="1">return string(b)</span>
+}
+
+// used to inject debug log and implement retries
+type loggingTransport struct{}
+
+// escalating timeout, $retry^2 seconds
+func backoff(retries int) time.Duration <span class="cov8" title="1">{
+        return time.Duration(math.Pow(2, float64(retries))) * time.Second
+}</span>
+
+// only retry in case of errors or certain non 200 HTTP codes
+func shouldRetry(err error, resp *http.Response) bool <span class="cov8" title="1">{
+        if err != nil </span><span class="cov8" title="1">{
+                return true
+        }</span>
+
+        <span class="cov8" title="1">if resp.StatusCode == http.StatusBadGateway ||
+                resp.StatusCode == http.StatusServiceUnavailable ||
+                resp.StatusCode == http.StatusGatewayTimeout </span><span class="cov8" title="1">{
+                return true
+        }</span>
+
+        <span class="cov8" title="1">return false</span>
+}
+
+// Body needs to be drained, otherwise we can't reuse the http.Response
+func drainBody(resp *http.Response) <span class="cov8" title="1">{
+        if resp != nil </span><span class="cov8" title="1">{
+                if resp.Body != nil </span><span class="cov8" title="1">{
+                        _, err := io.Copy(io.Discard, resp.Body)
+                        if err != nil </span><span class="cov0" title="0">{
+                                // unable to copy data? uff!
+                                panic(err)</span>
+                        }
+
+                        <span class="cov8" title="1">if err := resp.Body.Close(); err != nil </span><span class="cov0" title="0">{
+                                panic(err)</span>
+                        }
+                }
+        }
+}
+
+// the actual logging transport with retries
+func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) <span class="cov8" title="1">{
+        // just required for debugging
+        requestid := getid()
+
+        // clone the request body, put into request on retry
+        var bodyBytes []byte
+        if req.Body != nil </span><span class="cov8" title="1">{
+                bodyBytes, _ = io.ReadAll(req.Body)
+                req.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+        }</span>
+
+        <span class="cov8" title="1">slog.Debug("REQUEST", "id", requestid, "uri", req.URL, "host", req.Host)
+
+        // first try
+        resp, err := http.DefaultTransport.RoundTrip(req)
+        if err == nil </span><span class="cov8" title="1">{
+                slog.Debug("RESPONSE", "id", requestid, "status", resp.StatusCode,
+                        "contentlength", resp.ContentLength)
+        }</span>
+
+        // enter retry check and loop, if first req were successful, leave loop immediately
+        <span class="cov8" title="1">retries := 0
+        for shouldRetry(err, resp) &amp;&amp; retries &lt; RetryCount </span><span class="cov8" title="1">{
+                time.Sleep(backoff(retries))
+
+                // consume any response to reuse the connection.
+                drainBody(resp)
+
+                // clone the request body again
+                if req.Body != nil </span><span class="cov8" title="1">{
+                        req.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+                }</span>
+
+                // actual retry
+                <span class="cov8" title="1">resp, err = http.DefaultTransport.RoundTrip(req)
+
+                if err == nil </span><span class="cov8" title="1">{
+                        slog.Debug("RESPONSE", "id", requestid, "status", resp.StatusCode,
+                                "contentlength", resp.ContentLength, "retry", retries)
+                }</span>
+
+                <span class="cov8" title="1">retries++</span>
+        }
+
+        <span class="cov8" title="1">if err != nil </span><span class="cov8" title="1">{
+                return resp, fmt.Errorf("failed to get HTTP response for %s: %w", req.URL, err)
+        }</span>
+
+        <span class="cov8" title="1">return resp, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">/*
+Copyright © 2023-2024 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bytes"
+        "fmt"
+        "image"
+        _ "image/gif"
+        _ "image/jpeg"
+        _ "image/png"
+        "log/slog"
+        "os"
+        "path/filepath"
+
+        _ "golang.org/x/image/webp"
+
+        "github.com/corona10/goimagehash"
+)
+
+const MaxDistance = 3
+
+type Image struct {
+        Filename string
+        Hash     *goimagehash.ImageHash
+        Data     *bytes.Reader
+        URI      string
+        Mime     string
+}
+
+// used for logging to avoid printing Data
+func (img *Image) LogValue() slog.Value <span class="cov8" title="1">{
+        return slog.GroupValue(
+                slog.String("filename", img.Filename),
+                slog.String("uri", img.URI),
+                slog.String("hash", img.Hash.ToString()),
+        )
+}</span>
+
+// holds all images of an ad
+type Cache []*goimagehash.ImageHash
+
+// filename comes from the scraper, it contains directory/base w/o suffix
+func NewImage(buf *bytes.Reader, filename, uri string) (*Image, error) <span class="cov8" title="1">{
+        _, imgconfig, err := image.DecodeConfig(buf)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to decode image: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">_, err = buf.Seek(0, 0)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to seek(0) on image buffer: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">if imgconfig == "jpeg" </span><span class="cov8" title="1">{
+                // we're  using the  format as file  extension, but  have used
+                // "jpg" in the past, so to be backwards compatible, stay with
+                // it.
+                imgconfig = "jpg"
+        }</span>
+
+        <span class="cov8" title="1">if imgconfig == "" </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to process image: unknown or unsupported image format (supported: jpg,png,gif,webp)")
+        }</span>
+
+        <span class="cov8" title="1">filename += "." + imgconfig
+
+        img := &amp;Image{
+                Filename: filename,
+                URI:      uri,
+                Data:     buf,
+                Mime:     imgconfig,
+        }
+
+        slog.Debug("image MIME", "mime", img.Mime)
+
+        return img, nil</span>
+}
+
+// Calculate diff hash of the image
+func (img *Image) CalcHash() error <span class="cov8" title="1">{
+        jpgdata, format, err := image.Decode(img.Data)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to decode image: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">if format == "" </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to decode image: unknown or unsupported image format (supported: jpg,png,gif,webp)")
+        }</span>
+
+        <span class="cov8" title="1">hash1, err := goimagehash.DifferenceHash(jpgdata)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to calculate diff hash of image: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">img.Hash = hash1
+
+        return nil</span>
+}
+
+// checks if 2 images are similar enough to be considered the same
+func (img *Image) Similar(hash *goimagehash.ImageHash) bool <span class="cov8" title="1">{
+        distance, err := img.Hash.Distance(hash)
+        if err != nil </span><span class="cov0" title="0">{
+                slog.Debug("failed to compute diff hash distance", "error", err)
+
+                return false
+        }</span>
+
+        <span class="cov8" title="1">if distance &lt; MaxDistance </span><span class="cov8" title="1">{
+                slog.Debug("distance computation", "image-A", img.Hash.ToString(),
+                        "image-B", hash.ToString(), "distance", distance)
+
+                return true
+        }</span>
+
+        <span class="cov8" title="1">return false</span>
+}
+
+// check current image against all known hashes.
+func (img *Image) SimilarExists(cache Cache) bool <span class="cov8" title="1">{
+        for _, otherimg := range cache </span><span class="cov8" title="1">{
+                if img.Similar(otherimg) </span><span class="cov8" title="1">{
+                        return true
+                }</span>
+        }
+
+        <span class="cov8" title="1">return false</span>
+}
+
+// read all  JPG images  in a  ad directory,  compute diff  hashes and
+// store the results in the slice Images
+func ReadImages(addir string, dont bool) (Cache, error) <span class="cov8" title="1">{
+        files, err := os.ReadDir(addir)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to read ad directory contents: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">cache := Cache{}
+
+        if dont </span><span class="cov0" title="0">{
+                // forced download, -f given
+                return cache, nil
+        }</span>
+
+        <span class="cov8" title="1">for _, file := range files </span><span class="cov8" title="1">{
+                ext := filepath.Ext(file.Name())
+                if !file.IsDir() &amp;&amp; (ext == ".jpg" || ext == ".jpeg" || ext == ".JPG" || ext == ".JPEG") </span><span class="cov8" title="1">{
+                        filename := filepath.Join(addir, file.Name())
+
+                        data, err := ReadImage(filename)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+
+                        <span class="cov8" title="1">reader := bytes.NewReader(data.Bytes())
+
+                        img, err := NewImage(reader, filename, "")
+                        if err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+
+                        <span class="cov8" title="1">if err := img.CalcHash(); err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+
+                        <span class="cov8" title="1">if img.Hash != nil </span><span class="cov8" title="1">{
+                                slog.Debug("Caching image from file system", "image", img, "hash", img.Hash.ToString())
+                        }</span>
+
+                        <span class="cov8" title="1">cache = append(cache, img.Hash)</span>
+                }
+        }
+
+        <span class="cov8" title="1">return cache, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">/*
+Copyright © 2023-2024 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bufio"
+        "errors"
+        "fmt"
+        "io"
+        "log/slog"
+        "os"
+        "runtime"
+        "runtime/debug"
+
+        "github.com/inconshreveable/mousetrap"
+        "github.com/lmittmann/tint"
+        "github.com/tlinden/yadu"
+)
+
+const LevelNotice = slog.Level(2)
+
+func main() <span class="cov0" title="0">{
+        os.Exit(Main(os.Stdout))
+}</span>
+
+func init() <span class="cov8" title="1">{
+        // if we're running on Windows  AND if the user double clicked the
+        // exe  file from explorer, we  tell them and then  wait until any
+        // key has been hit, which  will make the cmd window disappear and
+        // thus give the user time to read it.
+        if runtime.GOOS == "windows" </span><span class="cov0" title="0">{
+                if mousetrap.StartedByExplorer() </span><span class="cov0" title="0">{
+                        fmt.Println("Do no double click kleingebaeck.exe!")
+                        fmt.Println("Please open a command shell and run it from there.")
+                        fmt.Println()
+                        fmt.Print("Press any key to quit: ")
+                        _, err := bufio.NewReader(os.Stdin).ReadString('\n')
+                        if err != nil </span><span class="cov0" title="0">{
+                                panic(err)</span>
+                        }
+                }
+        }
+}
+
+func Main(output io.Writer) int <span class="cov8" title="1">{
+        logLevel := &amp;slog.LevelVar{}
+        opts := &amp;tint.Options{
+                Level:     logLevel,
+                AddSource: false,
+                ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr </span><span class="cov8" title="1">{
+                        // Remove time from the output
+                        if attr.Key == slog.TimeKey </span><span class="cov8" title="1">{
+                                return slog.Attr{}
+                        }</span>
+
+                        <span class="cov8" title="1">return attr</span>
+                },
+                NoColor: IsNoTty(),
+        }
+
+        <span class="cov8" title="1">logLevel.Set(LevelNotice)
+
+        handler := tint.NewHandler(output, opts)
+        logger := slog.New(handler)
+
+        slog.SetDefault(logger)
+
+        conf, err := InitConfig(output)
+        if err != nil </span><span class="cov8" title="1">{
+                return Die(err)
+        }</span>
+
+        <span class="cov8" title="1">if conf.Showversion </span><span class="cov8" title="1">{
+                _, err := fmt.Fprintf(output, "This is kleingebaeck version %s\n", VERSION)
+                if err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+
+                <span class="cov8" title="1">return 0</span>
+        }
+
+        <span class="cov8" title="1">if conf.Showhelp </span><span class="cov8" title="1">{
+                _, err := fmt.Fprintln(output, Usage)
+                if err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+
+                <span class="cov8" title="1">return 0</span>
+        }
+
+        <span class="cov8" title="1">if conf.Showmanual </span><span class="cov0" title="0">{
+                err := man()
+                if err != nil </span><span class="cov0" title="0">{
+                        return Die(err)
+                }</span>
+
+                <span class="cov0" title="0">return 0</span>
+        }
+
+        <span class="cov8" title="1">if conf.Verbose </span><span class="cov8" title="1">{
+                logLevel.Set(slog.LevelInfo)
+        }</span>
+
+        <span class="cov8" title="1">if conf.Debug </span><span class="cov8" title="1">{
+                // we're using a more verbose logger in debug mode
+                buildInfo, _ := debug.ReadBuildInfo()
+                opts := &amp;yadu.Options{
+                        Level:     logLevel,
+                        AddSource: true,
+                        //NoColor:   IsNoTty(),
+                }
+
+                logLevel.Set(slog.LevelDebug)
+
+                handler := yadu.NewHandler(output, opts)
+                debuglogger := slog.New(handler).With(
+                        slog.Group("program_info",
+                                slog.Int("pid", os.Getpid()),
+                                slog.String("go_version", buildInfo.GoVersion),
+                        ),
+                )
+                slog.SetDefault(debuglogger)
+        }</span>
+
+        <span class="cov8" title="1">slog.Debug("config", "conf", conf)
+
+        // prepare output dir
+        outdir, err := OutDirName(conf)
+        if err != nil </span><span class="cov0" title="0">{
+                return Die(err)
+        }</span>
+        <span class="cov8" title="1">conf.Outdir = outdir
+
+        // used for all HTTP requests
+        fetch, err := NewFetcher(conf)
+        if err != nil </span><span class="cov0" title="0">{
+                return Die(err)
+        }</span>
+
+        // setup ad dir registry, needed to check for duplicates
+        <span class="cov8" title="1">DirsVisited = make(map[string]int)
+
+        switch </span>{
+        case len(conf.Adlinks) &gt;= 1:<span class="cov8" title="1">
+                // directly backup ad listing[s]
+                for _, uri := range conf.Adlinks </span><span class="cov8" title="1">{
+                        err := ScrapeAd(fetch, uri)
+                        if err != nil </span><span class="cov8" title="1">{
+                                return Die(err)
+                        }</span>
+                }
+        case conf.User &gt; 0:<span class="cov8" title="1">
+                // backup all ads of the given user (via config or cmdline)
+                err := ScrapeUser(fetch)
+                if err != nil </span><span class="cov0" title="0">{
+                        return Die(err)
+                }</span>
+        default:<span class="cov8" title="1">
+                return Die(errors.New("invalid or no user id or no ad link specified"))</span>
+        }
+
+        <span class="cov8" title="1">if conf.StatsCountAds &gt; 0 </span><span class="cov8" title="1">{
+                adstr := "ads"
+
+                if conf.StatsCountAds == 1 </span><span class="cov8" title="1">{
+                        adstr = "ad"
+                }</span>
+
+                <span class="cov8" title="1">_, err := fmt.Fprintf(output, "Successfully downloaded %d %s with %d images to %s.\n",
+                        conf.StatsCountAds, adstr, conf.StatsCountImages, conf.Outdir)
+                if err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+        } else<span class="cov0" title="0"> {
+                _, err := fmt.Fprintf(output, "No ads found.")
+                if err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+        }
+
+        <span class="cov8" title="1">return 0</span>
+}
+
+func Die(err error) int <span class="cov8" title="1">{
+        slog.Error("Failure", "error", err.Error())
+
+        return 1
+}</span>
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">/*
+Copyright © 2023-2025 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bytes"
+        "fmt"
+        "log/slog"
+        "path/filepath"
+        "strconv"
+        "strings"
+        "time"
+
+        "astuart.co/goq"
+        "golang.org/x/sync/errgroup"
+)
+
+// extract links from  all ad listing pages (that  is: use pagination)
+// and scrape every page
+func ScrapeUser(fetch *Fetcher) error <span class="cov8" title="1">{
+        adlinks := []string{}
+
+        baseuri := fmt.Sprintf("%s%s?userId=%d", Baseuri, Listuri, fetch.Config.User)
+        page := 1
+        uri := baseuri
+
+        slog.Info("fetching ad pages", "user", fetch.Config.User)
+
+        for </span><span class="cov8" title="1">{
+                var index Index
+
+                slog.Debug("fetching page", "uri", uri)
+
+                body, err := fetch.Get(uri)
+                if err != nil </span><span class="cov0" title="0">{
+                        return err
+                }</span>
+                <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                        if err := body.Close(); err != nil </span><span class="cov0" title="0">{
+                                panic(err)</span>
+                        }
+                }()
+
+                <span class="cov8" title="1">err = goq.NewDecoder(body).Decode(&amp;index)
+                if err != nil </span><span class="cov0" title="0">{
+                        return fmt.Errorf("failed to goquery decode HTML index body: %w", err)
+                }</span>
+
+                <span class="cov8" title="1">if len(index.Links) == 0 </span><span class="cov8" title="1">{
+                        break</span>
+                }
+
+                <span class="cov8" title="1">slog.Debug("extracted ad links", "count", len(index.Links))
+
+                for _, href := range index.Links </span><span class="cov8" title="1">{
+                        adlinks = append(adlinks, href)
+                        slog.Debug("ad link", "href", href)
+                }</span>
+
+                <span class="cov8" title="1">page++
+                uri = baseuri + "&amp;pageNum=" + strconv.Itoa(page)</span>
+        }
+
+        <span class="cov8" title="1">for index, adlink := range adlinks </span><span class="cov8" title="1">{
+                err := ScrapeAd(fetch, Baseuri+adlink)
+                if err != nil </span><span class="cov0" title="0">{
+                        return err
+                }</span>
+
+                <span class="cov8" title="1">if fetch.Config.Limit &gt; 0 &amp;&amp; index == fetch.Config.Limit-1 </span><span class="cov0" title="0">{
+                        break</span>
+                }
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// scrape an ad. uri is the full uri of the ad, dir is the basedir
+func ScrapeAd(fetch *Fetcher, uri string) error <span class="cov8" title="1">{
+        now := time.Now()
+
+        advertisement := &amp;Ad{
+                Year:  now.Format("2006"),
+                Month: now.Format("01"),
+                Day:   now.Format("02"),
+        }
+
+        // extract slug and id from uri
+        uriparts := strings.Split(uri, "/")
+        if len(uriparts) &lt; SlugURIPartNum </span><span class="cov8" title="1">{
+                return fmt.Errorf("invalid uri: %s", uri)
+        }</span>
+
+        <span class="cov8" title="1">advertisement.Slug = uriparts[4]
+        advertisement.ID = uriparts[5]
+
+        // get the ad
+        slog.Debug("fetching ad page", "uri", uri)
+
+        body, err := fetch.Get(uri)
+        if err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                if err := body.Close(); err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+        }()
+
+        // extract ad contents with goquery/goq
+        <span class="cov8" title="1">err = goq.NewDecoder(body).Decode(&amp;advertisement)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to goquery decode HTML ad body: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">if len(advertisement.CategoryTree) &gt; 0 </span><span class="cov8" title="1">{
+                advertisement.Category = strings.Join(advertisement.CategoryTree, " =&gt; ")
+        }</span>
+
+        <span class="cov8" title="1">if advertisement.Incomplete() </span><span class="cov8" title="1">{
+                slog.Debug("got ad", "ad", advertisement)
+
+                return fmt.Errorf("could not extract ad data from page, got empty struct")
+        }</span>
+
+        <span class="cov8" title="1">advertisement.DecodeAttributes()
+        advertisement.CalculateExpire()
+
+        // prepare ad dir name
+        addir, err := AdDirName(fetch.Config, advertisement)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">proceed := CheckAdVisited(fetch.Config, addir)
+        if !proceed </span><span class="cov0" title="0">{
+                return nil
+        }</span>
+
+        // write listing
+        <span class="cov8" title="1">err = WriteAd(fetch.Config, advertisement, addir)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        // tell the user
+        <span class="cov8" title="1">slog.Debug("extracted ad listing", "ad", advertisement)
+
+        // stats
+        fetch.Config.IncrAds()
+
+        // register for later checks
+        DirsVisited[addir] = 1
+
+        return ScrapeImages(fetch, advertisement, addir)</span>
+}
+
+func ScrapeImages(fetch *Fetcher, advertisement *Ad, addir string) error <span class="cov8" title="1">{
+        // fetch images
+        img := 1
+        adpath := filepath.Join(fetch.Config.Outdir, addir)
+
+        // scan existing images, if any
+        cache, err := ReadImages(adpath, fetch.Config.ForceDownload)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">egroup := new(errgroup.Group)
+
+        for _, imguri := range advertisement.Images </span><span class="cov8" title="1">{
+                imguri := imguri
+
+                // we append the suffix later in NewImage() based on image format
+                basefilename := filepath.Join(adpath, fmt.Sprintf("%d", img))
+
+                egroup.Go(func() error </span><span class="cov8" title="1">{
+                        // wait a little
+
+                        throttle := GetThrottleTime()
+                        time.Sleep(throttle)
+
+                        body, err := fetch.Getimage(imguri)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+
+                        <span class="cov8" title="1">buf := new(bytes.Buffer)
+
+                        _, err = buf.ReadFrom(body)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return fmt.Errorf("failed to read from image buffer: %w", err)
+                        }</span>
+
+                        <span class="cov8" title="1">reader := bytes.NewReader(buf.Bytes())
+
+                        image, err := NewImage(reader, basefilename, imguri)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+
+                        <span class="cov8" title="1">err = image.CalcHash()
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+
+                        <span class="cov8" title="1">if !fetch.Config.ForceDownload </span><span class="cov8" title="1">{
+                                if image.SimilarExists(cache) </span><span class="cov8" title="1">{
+                                        slog.Debug("similar image exists, not written", "uri", image.URI)
+
+                                        return nil
+                                }</span>
+                        }
+
+                        <span class="cov8" title="1">_, err = reader.Seek(0, 0)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return fmt.Errorf("failed to seek(0) on image reader: %w", err)
+                        }</span>
+
+                        <span class="cov8" title="1">err = WriteImage(image.Filename, reader)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return err
+                        }</span>
+
+                        <span class="cov8" title="1">slog.Debug("wrote image", "image", image, "size", buf.Len(), "throttle", throttle)
+
+                        return nil</span>
+                })
+                <span class="cov8" title="1">img++</span>
+        }
+
+        <span class="cov8" title="1">if err := egroup.Wait(); err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to finalize error waitgroup: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">fetch.Config.IncrImgs(len(advertisement.Images))
+
+        return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">/*
+Copyright © 2023-2025 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bytes"
+        "fmt"
+        "log/slog"
+        "os"
+        "path/filepath"
+        "runtime"
+        "strings"
+        tpl "text/template"
+        "time"
+)
+
+type OutdirData struct {
+        Year, Day, Month string
+}
+
+func OutDirName(conf *Config) (string, error) <span class="cov8" title="1">{
+        tmpl, err := tpl.New("outdir").Parse(conf.Outdir)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("failed to parse outdir template: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">buf := bytes.Buffer{}
+
+        now := time.Now()
+        data := OutdirData{
+                Year:  now.Format("2006"),
+                Month: now.Format("01"),
+                Day:   now.Format("02"),
+        }
+
+        err = tmpl.Execute(&amp;buf, data)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("failed to execute outdir template: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return buf.String(), nil</span>
+}
+
+func AdDirName(conf *Config, advertisement *Ad) (string, error) <span class="cov8" title="1">{
+        tmpl, err := tpl.New("adname").Parse(conf.Adnametemplate)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("failed to parse adname template: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">buf := bytes.Buffer{}
+
+        err = tmpl.Execute(&amp;buf, advertisement)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("failed to execute adname template: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return buf.String(), nil</span>
+}
+
+func WriteAd(conf *Config, advertisement *Ad, addir string) error <span class="cov8" title="1">{
+        // prepare output dir
+        dir := filepath.Join(conf.Outdir, addir)
+
+        err := Mkdir(dir)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        // write ad file
+        <span class="cov8" title="1">listingfile := filepath.Join(dir, "Adlisting.txt")
+
+        listingfd, err := os.Create(listingfile)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to create Adlisting.txt: %w", err)
+        }</span>
+        <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                if err := listingfd.Close(); err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+        }()
+
+        <span class="cov8" title="1">if runtime.GOOS == WIN </span><span class="cov0" title="0">{
+                advertisement.Text = strings.ReplaceAll(advertisement.Text, "&lt;br/&gt;", "\r\n")
+        }</span> else<span class="cov8" title="1"> {
+                advertisement.Text = strings.ReplaceAll(advertisement.Text, "&lt;br/&gt;", "\n")
+        }</span>
+
+        <span class="cov8" title="1">tmpl, err := tpl.New("adlisting").Parse(conf.Template)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to parse adlisting template: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = tmpl.Execute(listingfd, advertisement)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to execute adlisting template: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">slog.Info("wrote ad listing", "listingfile", listingfile)
+
+        return nil</span>
+}
+
+func WriteImage(filename string, reader *bytes.Reader) error <span class="cov8" title="1">{
+        file, err := os.Create(filename)
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to open image file: %w", err)
+        }</span>
+        <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                if err := file.Close(); err != nil </span><span class="cov0" title="0">{
+                        panic(err)</span>
+                }
+        }()
+
+        <span class="cov8" title="1">_, err = reader.WriteTo(file)
+
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to write to image file: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func ReadImage(filename string) (*bytes.Buffer, error) <span class="cov8" title="1">{
+        var buf bytes.Buffer
+
+        if !fileExists(filename) </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("image %s does not exist", filename)
+        }</span>
+
+        <span class="cov8" title="1">data, err := os.ReadFile(filename)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to read image file: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">_, err = buf.Write(data)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("failed to write image into buffer: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return &amp;buf, nil</span>
+}
+
+func fileExists(filename string) bool <span class="cov8" title="1">{
+        info, err := os.Stat(filename)
+
+        if err != nil </span><span class="cov0" title="0">{
+                // return false on any error
+                return false
+        }</span>
+
+        <span class="cov8" title="1">return !info.IsDir()</span>
+}
+
+// check if  an addir has  already been  processed by current  run and
+// decide what to do
+func CheckAdVisited(conf *Config, adname string) bool <span class="cov8" title="1">{
+        if Exists(DirsVisited, adname) </span><span class="cov0" title="0">{
+                if conf.ForceDownload </span><span class="cov0" title="0">{
+                        slog.Warn("an ad with the same name has already been downloaded, overwriting", "addir", adname)
+                        return true
+                }</span>
+
+                // don't overwrite
+                <span class="cov0" title="0">slog.Warn("an ad with the same name has already been downloaded, skipping (use -f to overwrite)", "addir", adname)
+                return false</span>
+        }
+
+        // overwrite
+        <span class="cov8" title="1">return true</span>
+}
+</pre>
+		
+		<pre class="file" id="file8" style="display: none">/*
+Copyright © 2023-2024 Thomas von Dein
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see &lt;http://www.gnu.org/licenses/&gt;.
+*/
+
+package main
+
+import (
+        "bytes"
+        "errors"
+        "fmt"
+        "math/rand"
+        "os"
+        "os/exec"
+        "runtime"
+        "time"
+
+        "github.com/mattn/go-isatty"
+)
+
+func Mkdir(dir string) error <span class="cov8" title="1">{
+        if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) </span><span class="cov0" title="0">{
+                err := os.MkdirAll(dir, os.ModePerm)
+                if err != nil </span><span class="cov0" title="0">{
+                        return fmt.Errorf("failed to create directory %s: %w", dir, err)
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func man() error <span class="cov0" title="0">{
+        man := exec.Command("less", "-")
+
+        var b bytes.Buffer
+
+        b.WriteString(manpage)
+
+        man.Stdout = os.Stdout
+        man.Stdin = &amp;b
+        man.Stderr = os.Stderr
+
+        err := man.Run()
+
+        if err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("failed to execute 'less': %w", err)
+        }</span>
+
+        <span class="cov0" title="0">return nil</span>
+}
+
+// returns TRUE if stdout is NOT a tty or windows
+func IsNoTty() bool <span class="cov8" title="1">{
+        if runtime.GOOS == WIN || !isatty.IsTerminal(os.Stdout.Fd()) </span><span class="cov8" title="1">{
+                return true
+        }</span>
+
+        // it is a tty
+        <span class="cov0" title="0">return false</span>
+}
+
+func GetThrottleTime() time.Duration <span class="cov8" title="1">{
+        return time.Duration(rand.Intn(MaxThrottle-MinThrottle+1)+MinThrottle) * time.Millisecond
+}</span>
+
+// look if a key in a map exists, generic variant
+func Exists[K comparable, V any](m map[K]V, v K) bool <span class="cov8" title="1">{
+        if _, ok := m[v]; ok </span><span class="cov8" title="1">{
+                return true
+        }</span>
+
+        <span class="cov8" title="1">return false</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
